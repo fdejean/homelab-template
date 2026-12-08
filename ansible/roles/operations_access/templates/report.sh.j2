@@ -1,0 +1,24 @@
+#!/bin/sh
+# sshd supplies the requested report name as data. Each branch runs fixed arguments.
+set -eu
+case "${SSH_ORIGINAL_COMMAND:-}" in
+{% if 'uptime' in operations_commands %}
+    uptime) exec /usr/bin/uptime ;;
+{% endif %}
+{% if 'disk' in operations_commands %}
+    disk) exec /usr/bin/df -h ;;
+{% endif %}
+{% if 'memory' in operations_commands %}
+    memory) exec /usr/bin/free -h ;;
+{% endif %}
+{% if 'services' in operations_commands %}
+    services) exec /usr/bin/systemctl --no-pager --failed ;;
+{% endif %}
+{% if 'kernel' in operations_commands %}
+    kernel) exec /usr/bin/sudo -n /usr/bin/dmesg -l err,warn ;;
+{% endif %}
+{% if 'zpool' in operations_commands %}
+    zpool) exec /usr/bin/sudo -n /usr/sbin/zpool status ;;
+{% endif %}
+    *) printf 'Available reports: %s\n' {{ (operations_commands | join(' ')) | quote }} >&2; exit 2 ;;
+esac

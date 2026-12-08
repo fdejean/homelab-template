@@ -1,0 +1,137 @@
+---
+- name: Validate single-server topology and K3s release
+  ansible.builtin.assert:
+    that:
+      - groups.get('k3s_server', []) | length == 1
+      - (groups['k3s_server'] | intersect(groups.get('k3s_agents', []))) | length == 0
+      - k3s_api_host is defined and k3s_api_host | length > 0
+      - k3s_version is match('^v1\.[0-9]+\.[0-9]+\+k3s[0-9]+$')
+      - k3s_version.split('.')[1] | int >= 32
+      - ansible_service_mgr == 'systemd'
+    fail_msg: Set one K3s server, a reachable API hostname and a pinned release (v1.32+). Hosts require systemd.
+
+- name: Prepare K3s storage
+  ansible.builtin.import_tasks: storage.yml
+
+- name: Create root-owned configuration directory
+  ansible.builtin.file:
+    path: /etc/rancher/k3s
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+
+- name: Create the kubelet drop-in directory
+  ansible.builtin.file:
+    path: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Configure graceful kubelet shutdown
+  ansible.builtin.template:
+    src: 20-shutdown.conf.j2
+    dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/20-shutdown.conf
+    mode: "0644"
+  register: k3s_shutdown_config
+
+- name: Configure optional worker swap
+  ansible.builtin.include_tasks: swap.yml
+  when: k3s_swap_size_mb is defined
+
+- name: Generate a separate worker join password once on the control plane
+  ansible.builtin.copy:
+    content: "{{ lookup('ansible.builtin.password', '/dev/null', length=48, chars=['ascii_letters', 'digits']) }}\n"
+    dest: /etc/rancher/k3s/agent-bootstrap-token
+    owner: root
+    group: root
+    mode: "0600"
+    force: false
+  when: k3s_role == 'server'
+  register: k3s_server_token_file
+  no_log: true
+  diff: false
+
+- name: Install the secure worker token on the agent
+  when: k3s_role == 'agent'
+  block:
+    - name: Read the CA-bound worker token from the control plane
+      ansible.builtin.slurp:
+        src: /var/lib/rancher/k3s/server/agent-token
+      delegate_to: "{{ groups['k3s_server'][0] }}"
+      register: k3s_join_token
+      no_log: true
+
+    - name: Save the join token for the K3s service
+      ansible.builtin.copy:
+        content: "{{ k3s_join_token.content | b64decode | trim }}\n"
+        dest: /etc/rancher/k3s/agent-token
+        owner: root
+        group: root
+        mode: "0600"
+      register: k3s_worker_token_file
+      no_log: true
+      diff: false
+
+- name: Configure the node
+  ansible.builtin.template:
+    src: config.yaml.j2
+    dest: /etc/rancher/k3s/config.yaml
+    owner: root
+    group: root
+    mode: "0600"
+  register: k3s_node_config
+
+- name: Detect the installed K3s version
+  ansible.builtin.command: /usr/local/bin/k3s --version
+  register: k3s_installed_version
+  changed_when: false
+  failed_when: false
+
+- name: Check for the systemd unit
+  ansible.builtin.stat:
+    path: "/etc/systemd/system/{{ k3s_service }}.service"
+  register: k3s_unit
+
+- name: Install the selected K3s release
+  when: k3s_version not in k3s_installed_version.stdout.split() or not k3s_unit.stat.exists
+  block:
+    - name: Download the installer from the selected upstream tag
+      ansible.builtin.get_url:
+        url: "https://raw.githubusercontent.com/k3s-io/k3s/{{ k3s_version }}/install.sh"
+        dest: "/usr/local/sbin/k3s-install-{{ k3s_version }}.sh"
+        mode: "0755"
+
+    - name: Install the binary and service unit
+      ansible.builtin.command: "/usr/local/sbin/k3s-install-{{ k3s_version }}.sh"
+      environment:
+        INSTALL_K3S_VERSION: "{{ k3s_version }}"
+        INSTALL_K3S_EXEC: "{{ k3s_role }}"
+        INSTALL_K3S_SKIP_START: "true"
+      register: k3s_install
+      changed_when: true
+
+- name: Start K3s and reload changed settings
+  ansible.builtin.systemd_service:
+    name: "{{ k3s_service }}"
+    enabled: true
+    daemon_reload: "{{ k3s_install is changed }}"
+    state: >-
+      {{ 'restarted' if (k3s_install is changed or k3s_node_config is changed
+         or (k3s_swap_config | default({})) is changed or k3s_shutdown_config is changed or k3s_server_token_file is changed
+         or k3s_worker_token_file is changed) else 'started' }}
+
+- name: Wait for the node to report Ready
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/k3s
+      - kubectl
+      - wait
+      - --for=condition=Ready
+      - "--timeout=10s"
+      - "node/{{ inventory_hostname }}"
+  delegate_to: "{{ groups['k3s_server'][0] }}"
+  register: k3s_ready
+  retries: 24
+  delay: 5
+  until: k3s_ready.rc == 0
+  changed_when: false

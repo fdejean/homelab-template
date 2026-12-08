@@ -1,0 +1,17 @@
+# Example values only. Match the template, disks and bridge on your hypervisor.
+guests = {
+  control = {
+    node_name = "hypervisor-a", template_id = 1000, datastore_id = "local-lvm"
+    bridge = "vmbr0", guest_user = "operator", public_key = "~/.ssh/id_ed25519.pub"
+    cores = 2, memory_mib = 6144, root_disk_gib = 40
+    ipv4_address = "192.0.2.10/24", ipv4_gateway = "192.0.2.1"
+    tags = ["k3s", "always-on"]
+  }
+  worker = {
+    node_name = "hypervisor-b", template_id = 1000, datastore_id = "local-lvm"
+    bridge = "vmbr0", guest_user = "operator", public_key = "~/.ssh/id_ed25519.pub"
+    cores = 4, memory_mib = 8192, root_disk_gib = 40
+    ipv4_address = "192.0.2.11/24", ipv4_gateway = "192.0.2.1"
+    tags = ["k3s", "worker"]
+  }
+}

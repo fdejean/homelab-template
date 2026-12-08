@@ -1,0 +1,93 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: arc-docker
+  labels:
+    # Docker-in-Docker needs a privileged daemon. Reserve this namespace for this scale set.
+    pod-security.kubernetes.io/enforce: privileged
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: deny-inbound
+  namespace: arc-docker
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: OCIRepository
+metadata:
+  name: gha-runner-scale-set
+  namespace: arc-docker
+spec:
+  interval: 24h
+  url: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set
+  ref:
+    tag: 0.15.1
+  layerSelector:
+    mediaType: application/vnd.cncf.helm.chart.content.v1.tar+gzip
+    operation: copy
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: runner-docker
+  namespace: arc-docker
+spec:
+  interval: 1h
+  chartRef:
+    kind: OCIRepository
+    name: gha-runner-scale-set
+  dependsOn:
+    - name: arc-controller
+      namespace: arc-systems
+  valuesFrom:
+    - kind: ConfigMap
+      name: trusted-runner-settings
+      valuesKey: github-url
+      targetPath: githubConfigUrl
+  # This chart adds the Docker sidecar itself. Pin its daemon image at render time.
+  postRenderers:
+    - kustomize:
+        images:
+          - name: docker
+            newTag: 29.10.1-dind
+  values:
+    githubConfigSecret: trusted-runner-auth
+    minRunners: 0
+    maxRunners: 1
+    controllerServiceAccount:
+      name: arc-controller
+      namespace: arc-systems
+    containerMode:
+      type: dind
+    template:
+      spec:
+        automountServiceAccountToken: false
+        nodeSelector:
+          homelab.io/ci: docker
+        tolerations:
+          - key: homelab.io/ci
+            operator: Equal
+            value: docker
+            effect: NoSchedule
+        affinity:
+          nodeAffinity:
+            requiredDuringSchedulingIgnoredDuringExecution:
+              nodeSelectorTerms:
+                - matchExpressions:
+                    - key: node-role.kubernetes.io/control-plane
+                      operator: DoesNotExist
+                    - key: node-role.kubernetes.io/master
+                      operator: DoesNotExist
+                    - key: node-role.kubernetes.io/etcd
+                      operator: DoesNotExist
+        containers:
+          - name: runner
+            image: ghcr.io/actions/actions-runner:2.338.2
+            command: [/home/runner/run.sh]
+            resources:
+              requests: {cpu: 500m, memory: 1Gi}
+              limits: {memory: 4Gi}

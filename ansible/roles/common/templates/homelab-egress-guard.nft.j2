@@ -1,0 +1,19 @@
+
+table inet homelab_egress_guard {}
+delete table inet homelab_egress_guard
+
+table inet homelab_egress_guard {
+	set guarded_hosts {
+		type ipv4_addr
+		flags interval
+		comment "Destinations this host must never reach — see common_egress_guard_hosts"
+		elements = { {{ common_egress_guard_hosts | join(', ') }} }
+	}
+
+	chain output {
+		type filter hook output priority filter; policy accept;
+
+		ip daddr @guarded_hosts limit rate 6/minute burst 5 packets log prefix "homelab-egress-guard DROP: " level warn
+		ip daddr @guarded_hosts counter drop comment "guarded destination"
+	}
+}

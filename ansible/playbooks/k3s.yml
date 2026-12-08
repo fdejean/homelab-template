@@ -1,0 +1,17 @@
+---
+- name: Provision the K3s control plane
+  hosts: k3s_server
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: k3s
+      k3s_role: server
+
+- name: Join K3s workers one at a time
+  hosts: k3s_agents
+  serial: 1
+  become: true
+  any_errors_fatal: true
+  roles:
+    - role: k3s
+      k3s_role: agent

@@ -1,0 +1,13 @@
+# {{ ansible_managed }} — role: common
+# Re-arms Wake-on-LAN on every boot (NIC settings don't always persist).
+[Unit]
+Description=Enable Wake-on-LAN on {{ wol_interface | default('eth0') }}
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/sbin/ethtool -s {{ wol_interface | default('eth0') }} wol g
+
+[Install]
+WantedBy=multi-user.target

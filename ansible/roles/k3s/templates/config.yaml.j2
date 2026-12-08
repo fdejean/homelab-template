@@ -1,0 +1,24 @@
+# Managed by Ansible.
+node-name: {{ inventory_hostname | to_json }}
+{% if k3s_role == 'server' %}
+cluster-init: true
+write-kubeconfig-mode: "0600"
+agent-token-file: /etc/rancher/k3s/agent-bootstrap-token
+tls-san: {{ ([k3s_api_host] + k3s_tls_sans) | unique | list | to_json }}
+disable: {{ k3s_server_disable | to_json }}
+etcd-snapshot-dir: {{ k3s_etcd_snapshot_dir | to_json }}
+etcd-snapshot-schedule-cron: {{ k3s_etcd_snapshot_cron | to_json }}
+etcd-snapshot-retention: {{ k3s_etcd_snapshot_retention | int }}
+{% else %}
+server: {{ ('https://' ~ k3s_api_host ~ ':6443') | to_json }}
+token-file: /etc/rancher/k3s/agent-token
+{% endif %}
+{% if k3s_node_labels %}
+node-label: {{ k3s_node_labels | to_json }}
+{% endif %}
+{% if k3s_node_ip is defined %}
+node-ip: {{ k3s_node_ip | to_json }}
+{% endif %}
+{% if k3s_flannel_iface is defined %}
+flannel-iface: {{ k3s_flannel_iface | to_json }}
+{% endif %}

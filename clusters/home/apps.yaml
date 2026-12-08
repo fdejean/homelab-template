@@ -5,8 +5,13 @@ metadata:
   namespace: flux-system
 spec:
   interval: 10m
+  retryInterval: 2m
+  timeout: 5m
   path: ./kubernetes/apps
   prune: true
+  wait: false
   sourceRef:
     kind: GitRepository
     name: flux-system
+  dependsOn:
+    - name: infra-configs

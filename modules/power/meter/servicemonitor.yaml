@@ -1,0 +1,15 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: tasmota-exporter
+  namespace: monitoring
+  labels:
+    app: tasmota-exporter
+spec:
+  selector:
+    matchLabels:
+      app: tasmota-exporter
+  endpoints:
+  - port: metrics
+    path: /metrics
+    interval: 30s

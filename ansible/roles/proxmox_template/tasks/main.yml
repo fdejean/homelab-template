@@ -1,0 +1,72 @@
+---
+- name: Validate template disk, bridge and source image
+  ansible.builtin.assert:
+    that:
+      - proxmox_template_vmid is defined and proxmox_template_vmid | int >= 100
+      - proxmox_template_storage is defined and proxmox_template_bridge is defined
+      - proxmox_template_image_url is defined and proxmox_template_image_url is match('^https://')
+      - proxmox_template_checksum is defined and proxmox_template_checksum is match('^sha(256|512):[0-9a-f]+$')
+
+
+- name: Check whether the template already exists
+  ansible.builtin.command: "qm status {{ proxmox_template_vmid }}"
+  register: _tmpl_status
+  failed_when: false
+  changed_when: false
+
+- name: Build the cloud-init template
+  when: _tmpl_status.rc != 0
+  block:
+    - name: Download the Debian cloud image
+      ansible.builtin.get_url:
+        url: "{{ proxmox_template_image_url }}"
+        dest: "{{ proxmox_template_image_path }}"
+        checksum: "{{ proxmox_template_checksum }}"
+        mode: "0644"
+
+    - name: Create the VM shell (serial console for cloud images)
+      ansible.builtin.command: >-
+        qm create {{ proxmox_template_vmid }}
+        --name {{ proxmox_template_name }}
+        --cores {{ proxmox_template_cores }}
+        --memory {{ proxmox_template_memory }}
+        --cpu host
+        --net0 virtio,bridge={{ proxmox_template_bridge }}
+        --scsihw virtio-scsi-single
+        --serial0 socket --vga serial0
+        --ostype l26
+      changed_when: true
+
+    - name: Import the cloud image as scsi0
+      ansible.builtin.command: >-
+        qm set {{ proxmox_template_vmid }}
+        --scsi0 {{ proxmox_template_storage }}:0,import-from={{ proxmox_template_image_path }}
+      changed_when: true
+
+    - name: Attach a cloud-init drive
+      ansible.builtin.command: >-
+        qm set {{ proxmox_template_vmid }} --ide2 {{ proxmox_template_storage }}:cloudinit
+      changed_when: true
+
+    - name: Set boot order, guest agent, and serial display
+      ansible.builtin.command: >-
+        qm set {{ proxmox_template_vmid }}
+        --boot order=scsi0
+        --agent enabled=1
+      changed_when: true
+
+    - name: Convert the VM into a template
+      ansible.builtin.command: "qm template {{ proxmox_template_vmid }}"
+      changed_when: true
+
+- name: Inspect the template at this VMID
+  ansible.builtin.command: "qm config {{ proxmox_template_vmid }}"
+  register: proxmox_template_config
+  changed_when: false
+
+- name: Check the VMID identifies the requested completed template
+  ansible.builtin.assert:
+    that:
+      - "'template: 1' in proxmox_template_config.stdout_lines"
+      - "('name: ' ~ proxmox_template_name) in proxmox_template_config.stdout_lines"
+    fail_msg: The VMID is occupied by a different VM or an incomplete build. Inspect it and select an unused VMID.

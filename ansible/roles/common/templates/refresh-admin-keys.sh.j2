@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+umask 022
+keydir=/etc/ssh/homelab-keys
+install -d -m 0755 "$keydir"
+keys=$(mktemp "$keydir/.download.XXXXXXXX")
+trap 'rm -f "$keys"' EXIT
+curl -fsSL --max-time 20 --retry 2 "https://github.com/{{ common_admin_github_user }}.keys" >"$keys"
+test -s "$keys"
+ssh-keygen -l -f "$keys" >/dev/null
+chmod 0644 "$keys"
+{% for account in common_admin_keys_users %}
+if ! cmp -s "$keys" "$keydir/{{ account }}"; then
+    install -m 0644 "$keys" "$keydir/.{{ account }}.new"
+    mv "$keydir/.{{ account }}.new" "$keydir/{{ account }}"
+    echo "updated keys for {{ account }}"
+fi
+{% endfor %}

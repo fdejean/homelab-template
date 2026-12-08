@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: power-system
+resources:
+  - namespace.yaml
+  - rbac.yaml
+  - deployment.yaml
+configMapGenerator:
+  - name: wake-controller-config
+    literals:
+      - DRY_RUN=true
+      - NODE_POWER_MAP={}
+      - IDLE_DRAIN_SECONDS=900
+      - WAKE_COOLDOWN=180
+      - WAKE_GIVEUP_SECONDS=900
+  - name: wake-controller-src
+    files:
+      - wake_controller.py

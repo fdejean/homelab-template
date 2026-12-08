@@ -1,0 +1,6 @@
+---
+- name: Configure netboot
+  hosts: netboot
+  become: true
+  roles:
+    - netboot

@@ -1,0 +1,6 @@
+---
+- name: Configure proxmox template
+  hosts: proxmox
+  become: true
+  roles:
+    - proxmox_template

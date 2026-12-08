@@ -1,0 +1,6 @@
+---
+- name: Configure node exporter
+  hosts: monitor_hosts
+  become: true
+  roles:
+    - node_exporter

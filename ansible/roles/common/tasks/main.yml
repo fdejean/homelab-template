@@ -1,0 +1,175 @@
+---
+- name: Validate managed SSH account names
+  ansible.builtin.assert:
+    that:
+      - common_admin_github_user is match('^[A-Za-z0-9-]+$')
+      - common_admin_keys_users | reject('match', '^[a-z_][a-z0-9_-]*$') | list | length == 0
+  when: common_admin_github_user | length > 0
+
+- name: Set timezone
+  community.general.timezone:
+    name: "{{ common_timezone }}"
+  when: ansible_os_family == 'Debian'
+
+- name: Install base packages
+  ansible.builtin.apt:
+    name: "{{ common_packages }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian'
+
+- name: Install qemu-guest-agent (VMs only)
+  ansible.builtin.apt:
+    name: qemu-guest-agent
+    state: present
+  when:
+    - common_install_qemu_agent | bool
+    - ansible_os_family == 'Debian'
+
+- name: Check for the QEMU guest-agent virtio channel
+  ansible.builtin.stat:
+    path: /dev/virtio-ports/org.qemu.guest_agent.0
+  register: _qga_channel
+  when: common_install_qemu_agent | bool
+
+- name: Start qemu-guest-agent (only when the Proxmox agent channel is present)
+  ansible.builtin.systemd:
+    name: qemu-guest-agent
+    state: started
+  when:
+    - common_install_qemu_agent | bool
+    - _qga_channel.stat.exists | default(false)
+
+- name: Configure unattended-upgrades
+  ansible.builtin.apt:
+    name: unattended-upgrades
+    state: present
+  when:
+    - common_unattended_upgrades | bool
+    - ansible_os_family == 'Debian'
+
+- name: Enable unattended-upgrades service
+  ansible.builtin.systemd:
+    name: unattended-upgrades
+    enabled: true
+    state: started
+  when:
+    - common_unattended_upgrades | bool
+    - ansible_service_mgr == 'systemd'
+
+- name: Install the admin-key refresh script
+  ansible.builtin.template:
+    src: refresh-admin-keys.sh.j2
+    dest: /usr/local/bin/refresh-admin-keys.sh
+    mode: "0755"
+  when: common_admin_github_user | length > 0
+  tags: [ssh_keys]
+
+- name: Install the admin-key refresh service + timer
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop:
+    - refresh-admin-keys.service
+    - refresh-admin-keys.timer
+  when:
+    - common_admin_github_user | length > 0
+    - common_admin_keys_refresh | length > 0
+    - ansible_service_mgr == 'systemd'
+  notify: restart admin key timer
+  tags: [ssh_keys]
+
+- name: Enable the admin-key refresh timer
+  ansible.builtin.systemd:
+    name: refresh-admin-keys.timer
+    enabled: true
+    state: started
+    daemon_reload: true
+  when:
+    - common_admin_github_user | length > 0
+    - common_admin_keys_refresh | length > 0
+    - ansible_service_mgr == 'systemd'
+  tags: [ssh_keys]
+
+- name: Refresh the admin keys now
+  ansible.builtin.command: /usr/local/bin/refresh-admin-keys.sh
+  register: _admin_keys_refresh
+  changed_when: "'updated' in _admin_keys_refresh.stdout"
+  when: common_admin_github_user | length > 0
+  tags: [ssh_keys]
+
+- name: Read the GitHub-managed keys as a second authorized-keys file
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*AuthorizedKeysFile'
+    line: "AuthorizedKeysFile .ssh/authorized_keys /etc/ssh/homelab-keys/%u"
+    validate: "sshd -t -f %s"
+  when: common_admin_github_user | length > 0
+  notify: restart sshd
+  tags: [ssh_keys]
+
+- name: Disable SSH password authentication
+  ansible.builtin.lineinfile:
+    path: /etc/ssh/sshd_config
+    regexp: '^#?\s*PasswordAuthentication'
+    line: "PasswordAuthentication no"
+    validate: "sshd -t -f %s"
+  when: common_ssh_disable_password_auth | bool
+  notify: restart sshd
+
+- name: Install nftables (host egress guard)
+  ansible.builtin.apt:
+    name: nftables
+    state: present
+  when:
+    - common_egress_guard | bool
+    - ansible_os_family == 'Debian'
+  tags: [egress_guard]
+
+- name: Install the egress-guard ruleset
+  ansible.builtin.template:
+    src: homelab-egress-guard.nft.j2
+    dest: /etc/homelab-egress-guard.nft
+    mode: "0644"
+    validate: "/usr/sbin/nft -c -f %s"
+  when:
+    - common_egress_guard | bool
+    - ansible_os_family == 'Debian'
+  notify: reload egress guard
+  tags: [egress_guard]
+
+- name: Install the egress-guard unit
+  ansible.builtin.template:
+    src: homelab-egress-guard.service.j2
+    dest: /etc/systemd/system/homelab-egress-guard.service
+    mode: "0644"
+  when:
+    - common_egress_guard | bool
+    - ansible_os_family == 'Debian'
+    - ansible_service_mgr == 'systemd'
+  notify: reload egress guard
+  tags: [egress_guard]
+
+- name: Enable and start the egress guard
+  ansible.builtin.systemd:
+    name: homelab-egress-guard.service
+    enabled: true
+    state: started
+    daemon_reload: true
+  when:
+    - common_egress_guard | bool
+    - ansible_os_family == 'Debian'
+    - ansible_service_mgr == 'systemd'
+  tags: [egress_guard]
+
+- name: Install WoL-enable unit (physical hosts with power_domain == wol)
+  ansible.builtin.template:
+    src: wol-enable.service.j2
+    dest: /etc/systemd/system/wol-enable.service
+    mode: "0644"
+  when:
+    - power_domain | default('') == 'wol'
+    - not (is_proxmox_vm | default(false) | bool)
+  notify: enable wol unit

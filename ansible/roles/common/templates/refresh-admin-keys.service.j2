@@ -1,0 +1,10 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Refresh admin SSH keys from GitHub
+Documentation=https://github.com/{{ common_admin_github_user }}.keys
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/refresh-admin-keys.sh

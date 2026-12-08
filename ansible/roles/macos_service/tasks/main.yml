@@ -1,0 +1,46 @@
+---
+- name: Validate the launchd workload settings
+  ansible.builtin.assert:
+    that:
+      - ansible_system == 'Darwin'
+      - macos_service_label is defined and macos_service_label is match('^[A-Za-z0-9]+([.-][A-Za-z0-9]+)+$')
+      - macos_service_user is defined and macos_service_user not in ['root', '']
+      - macos_service_directory is defined and macos_service_directory is match('^/')
+      - macos_service_arguments is defined and macos_service_arguments is sequence and macos_service_arguments is not string
+      - macos_service_arguments | length > 0 and macos_service_arguments[0] is match('^/')
+
+- name: Create the service log directory
+  ansible.builtin.file:
+    path: "/Library/Logs/{{ macos_service_label }}"
+    state: directory
+    owner: "{{ macos_service_user }}"
+    mode: "0750"
+
+- name: Install and validate the LaunchDaemon definition
+  ansible.builtin.template:
+    src: service.plist.j2
+    dest: "/Library/LaunchDaemons/{{ macos_service_label }}.plist"
+    owner: root
+    group: wheel
+    mode: "0644"
+    validate: /usr/bin/plutil -lint %s
+  register: macos_service_plist
+
+- name: Discover the current launchd job
+  ansible.builtin.command:
+    argv: [/bin/launchctl, print, "system/{{ macos_service_label }}"]
+  register: macos_service_loaded
+  changed_when: false
+  failed_when: false
+
+- name: Unload the old definition when the plist changes
+  ansible.builtin.command:
+    argv: [/bin/launchctl, bootout, "system/{{ macos_service_label }}"]
+  when: macos_service_loaded.rc == 0 and macos_service_plist is changed
+  changed_when: true
+
+- name: Bootstrap the service from the installed definition
+  ansible.builtin.command:
+    argv: [/bin/launchctl, bootstrap, system, "/Library/LaunchDaemons/{{ macos_service_label }}.plist"]
+  when: macos_service_loaded.rc != 0 or macos_service_plist is changed
+  changed_when: true

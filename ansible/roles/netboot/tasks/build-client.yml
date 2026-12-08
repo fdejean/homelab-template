@@ -1,0 +1,116 @@
+---
+
+- name: Copy boot files and root filesystem from the Pi image
+  ansible.builtin.shell: |
+    set -euo pipefail
+    root={{ (netboot_nfs_root_base ~ '/' ~ client.name) | quote }}
+    boot={{ (netboot_tftp_root ~ '/' ~ client.serial) | quote }}
+    mounts=$(mktemp -d)
+    loop=$(losetup --read-only --find --partscan --show {{ netboot_image_img | quote }})
+    cleanup() {
+      mountpoint -q "$mounts/root" && umount "$mounts/root"
+      mountpoint -q "$mounts/boot" && umount "$mounts/boot"
+      losetup --detach "$loop"
+      rmdir "$mounts/boot" "$mounts/root" "$mounts"
+    }
+    trap cleanup EXIT
+    mkdir "$mounts/root" "$mounts/boot"
+    mount -o ro "${loop}p1" "$mounts/boot"
+    mount -o ro "${loop}p2" "$mounts/root"
+    rsync -a "$mounts/boot/" "$boot/"
+    rsync -aHAX --numeric-ids "$mounts/root/" "$root/"
+    touch "$root/.netboot-image-copied"
+  args:
+    executable: /bin/bash
+    creates: "{{ netboot_nfs_root_base }}/{{ client.name }}/.netboot-image-copied"
+
+- name: "{{ client.name }}: kernel cmdline → NFS root"
+  ansible.builtin.template:
+    src: cmdline.txt.j2
+    dest: "{{ netboot_tftp_root }}/{{ client.serial }}/cmdline.txt"
+    mode: "0644"
+
+- name: "{{ client.name }}: boot the kernel directly (stock initramfs can't NFS-mount root)"
+  ansible.builtin.lineinfile:
+    path: "{{ netboot_tftp_root }}/{{ client.serial }}/config.txt"
+    regexp: '^auto_initramfs='
+    line: "auto_initramfs=0"
+
+- name: "{{ client.name }}: enable the Pi 5 PCIe connector (NVMe/SATA)"
+  ansible.builtin.lineinfile:
+    path: "{{ netboot_tftp_root }}/{{ client.serial }}/config.txt"
+    line: "dtparam=pciex1"
+  when: netboot_enable_pcie | bool
+
+- name: "{{ client.name }}: fan curve never exceeds the cap"
+  when: netboot_fan_curve | length > 0
+  ansible.builtin.assert:
+    that:
+      - netboot_fan_curve | length == 4
+      - netboot_fan_curve | map(attribute='speed') | max <= netboot_fan_max_speed
+    fail_msg: >-
+      netboot_fan_curve needs exactly 4 levels (fan_temp0..3), each speed
+      <= netboot_fan_max_speed ({{ netboot_fan_max_speed }}).
+    quiet: true
+
+- name: "{{ client.name }}: quiet, capped fan curve"
+  when: netboot_fan_curve | length > 0
+  ansible.builtin.blockinfile:
+    path: "{{ netboot_tftp_root }}/{{ client.serial }}/config.txt"
+    marker: "# {mark} ANSIBLE MANAGED — Pi 5 fan curve (role: netboot)"
+    block: |
+      [all]
+      {% for l in netboot_fan_curve %}
+      dtparam=fan_temp{{ loop.index0 }}={{ l.temp }},fan_temp{{ loop.index0 }}_hyst={{ l.hyst }},fan_temp{{ loop.index0 }}_speed={{ l.speed }}
+      {% endfor %}
+
+- name: "{{ client.name }}: remove the local-boot initramfs from the boot dir"
+  ansible.builtin.file:
+    path: "{{ netboot_tftp_root }}/{{ client.serial }}/{{ item }}"
+    state: absent
+  loop:
+    - initramfs_2712
+    - initramfs8
+
+- name: "{{ client.name }}: drop local fstab mounts (root is NFS, /boot is TFTP)"
+  ansible.builtin.replace:
+    path: "{{ netboot_nfs_root_base }}/{{ client.name }}/etc/fstab"
+    regexp: '^(PARTUUID=\S+.*)$'
+    replace: '#\1'
+
+- name: Prepare the automation account in the client root
+  ansible.builtin.shell: |
+    set -euo pipefail
+    root={{ (netboot_nfs_root_base ~ '/' ~ client.name) | quote }}
+    printf '%s\n' {{ client.name | quote }} > "$root/etc/hostname"
+    sed -i 's/raspberrypi/{{ client.name }}/g' "$root/etc/hosts"
+    if ! chroot "$root" id {{ netboot_user | quote }} >/dev/null 2>&1; then
+      chroot "$root" useradd -m -s /bin/bash -G sudo {{ netboot_user | quote }}
+    fi
+    chroot "$root" install -d -m 0700 -o {{ netboot_user | quote }} -g {{ netboot_user | quote }} /home/{{ netboot_user }}/.ssh
+    install -m 0440 /dev/null "$root/etc/sudoers.d/90-{{ netboot_user }}"
+    printf '%s\n' '{{ netboot_user }} ALL=(ALL) NOPASSWD:ALL' > "$root/etc/sudoers.d/90-{{ netboot_user }}"
+    systemctl --root "$root" enable ssh
+    touch "$root/.netboot-account-{{ netboot_user }}"
+  args:
+    executable: /bin/bash
+    creates: "{{ netboot_nfs_root_base }}/{{ client.name }}/.netboot-account-{{ netboot_user }}"
+
+- name: Look up the account inside the client image
+  ansible.builtin.command:
+    argv:
+      - chroot
+      - "{{ netboot_nfs_root_base }}/{{ client.name }}"
+      - getent
+      - passwd
+      - "{{ netboot_user }}"
+  register: netboot_passwd
+  changed_when: false
+
+- name: Install the automation public key in the client image
+  ansible.builtin.copy:
+    content: "{{ netboot_ssh_pubkey | trim }}\n"
+    dest: "{{ netboot_nfs_root_base }}/{{ client.name }}/home/{{ netboot_user }}/.ssh/authorized_keys"
+    owner: "{{ netboot_passwd.stdout.split(':')[2] }}"
+    group: "{{ netboot_passwd.stdout.split(':')[3] }}"
+    mode: "0600"

@@ -1,0 +1,4 @@
+# {{ ansible_managed }} — role: netboot
+{% for c in netboot_clients %}
+{{ netboot_nfs_root_base }}/{{ c.name }} {{ netboot_nfs_allowed }}(rw,sync,no_subtree_check,no_root_squash)
+{% endfor %}

@@ -1,0 +1,9 @@
+---
+- name: restart dnsmasq
+  ansible.builtin.systemd:
+    name: dnsmasq
+    state: restarted
+
+- name: reexport nfs
+  ansible.builtin.command: exportfs -ra
+  changed_when: true

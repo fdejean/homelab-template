@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>{{ macos_service_label | e }}</string>
+    <key>UserName</key><string>{{ macos_service_user | e }}</string>
+    <key>WorkingDirectory</key><string>{{ macos_service_directory | e }}</string>
+    <key>ProgramArguments</key>
+    <array>
+{% for arg in macos_service_arguments %}
+        <string>{{ arg | e }}</string>
+{% endfor %}
+    </array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>StandardOutPath</key><string>/Library/Logs/{{ macos_service_label | e }}/stdout.log</string>
+    <key>StandardErrorPath</key><string>/Library/Logs/{{ macos_service_label | e }}/stderr.log</string>
+</dict>
+</plist>

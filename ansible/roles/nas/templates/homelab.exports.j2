@@ -1,0 +1,3 @@
+{% for e in nas_exports %}
+/{{ nas_pool_name }}/{{ e.name }} {{ nas_nfs_allowed }}({{ e.options }})
+{% endfor %}

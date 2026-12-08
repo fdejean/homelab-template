@@ -1,0 +1,6 @@
+---
+- name: Provide fixed host diagnostic reports through SSH
+  hosts: observer_hosts
+  become: true
+  roles:
+    - operations_access

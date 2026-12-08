@@ -1,0 +1,349 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    pod-security.kubernetes.io/audit: baseline
+    pod-security.kubernetes.io/warn: baseline
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: prometheus-community
+  namespace: monitoring
+spec:
+  interval: 24h
+  url: https://prometheus-community.github.io/helm-charts
+---
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: kube-prometheus-stack
+  namespace: monitoring
+spec:
+  interval: 1h
+  chart:
+    spec:
+      chart: kube-prometheus-stack
+      version: 87.1.0
+      sourceRef:
+        kind: HelmRepository
+        name: prometheus-community
+  timeout: 15m
+  install:
+    crds: CreateReplace
+    disableWait: true
+    remediation:
+      retries: 3
+  upgrade:
+    crds: CreateReplace
+    disableWait: true
+  values:
+    kubeControllerManager:
+      enabled: false
+    kubeScheduler:
+      enabled: false
+    kubeProxy:
+      enabled: false
+    kubeEtcd:
+      enabled: false
+    defaultRules:
+      disabled:
+        KubePodNotReady: true
+        KubeDaemonSetRolloutStuck: true
+        KubeDaemonSetMisScheduled: true
+        TargetDown: true
+    prometheus:
+      prometheusSpec:
+        retention: 10d
+        retentionSize: 18GB
+        scrapeInterval: 30s
+        serviceMonitorSelectorNilUsesHelmValues: false
+        podMonitorSelectorNilUsesHelmValues: false
+        probeSelectorNilUsesHelmValues: false
+        ruleSelectorNilUsesHelmValues: false
+        resources:
+          requests:
+            cpu: 100m
+            memory: 512Mi
+          limits:
+            memory: 2Gi
+        storageSpec:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: local-path
+              accessModes:
+                - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 20Gi
+    grafana:
+      ingress:
+        enabled: false
+      persistence:
+        enabled: true
+        storageClassName: local-path
+        size: 5Gi
+      resources:
+        requests:
+          cpu: 50m
+          memory: 256Mi
+        limits:
+          memory: 768Mi
+    alertmanager:
+      alertmanagerSpec:
+        storage:
+          volumeClaimTemplate:
+            spec:
+              storageClassName: local-path
+              accessModes:
+                - ReadWriteOnce
+              resources:
+                requests:
+                  storage: 2Gi
+        resources:
+          requests:
+            cpu: 25m
+            memory: 64Mi
+          limits:
+            memory: 256Mi
+      config:
+        route:
+          receiver: 'null'
+          group_by:
+            - namespace
+            - alertname
+          group_wait: 30s
+          group_interval: 5m
+          repeat_interval: 4h
+        receivers:
+          - name: 'null'
+        inhibit_rules:
+          - source_matchers:
+              - alertname="NodeAsleep"
+            target_matchers:
+              - alertname=~"KubeNodeNotReady|KubeNodeUnreachable|KubeletInstanceUnreachable"
+            equal:
+              - node
+    prometheus-node-exporter:
+      resources:
+        requests:
+          cpu: 20m
+          memory: 32Mi
+        limits:
+          memory: 64Mi
+      hostNetwork: false
+      prometheus:
+        monitor:
+          relabelings:
+            - sourceLabels:
+                - __meta_kubernetes_pod_host_ip
+              regex: (.+)
+              targetLabel: instance
+              replacement: ${1}:9100
+    kube-state-metrics:
+      resources:
+        requests:
+          cpu: 20m
+          memory: 64Mi
+        limits:
+          memory: 128Mi
+      metricLabelsAllowlist:
+        - nodes=[homelab.io/power,homelab.io/wake-via]
+    prometheusOperator:
+      resources:
+        requests:
+          cpu: 50m
+          memory: 128Mi
+        limits:
+          memory: 256Mi
+    additionalPrometheusRulesMap:
+      power-aware:
+        groups:
+          - name: homelab.power-aware.nodes
+            rules:
+              - alert: NodeAsleep
+                expr: |
+                  max by (node, label_homelab_io_power, label_homelab_io_wake_via) (
+                      kube_node_labels{job="kube-state-metrics", label_homelab_io_power="wol"}
+                    and on (node)
+                      (kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0)
+                  )
+                for: 2m
+                labels:
+                  severity: info
+                annotations:
+                  summary: '{{ $labels.node }} is powered off (scale-to-zero)'
+                  description: Wake-on-LAN node {{ $labels.node }} is NotReady.
+              - alert: NodeAsleepTooLong
+                expr: |
+                  max by (node, label_homelab_io_power, label_homelab_io_wake_via) (
+                      kube_node_labels{job="kube-state-metrics", label_homelab_io_power="wol"}
+                    and on (node)
+                      (kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0)
+                  )
+                for: 7d
+                labels:
+                  severity: warning
+                annotations:
+                  summary: '{{ $labels.node }} has been off for over a week'
+                  description: Check the power, network link and wake settings for {{ $labels.node }}.
+              - alert: ProxmoxHostDown
+                expr: |
+                  (up{job="proxmox-hosts"} == 0)
+                  unless on (hypervisor)
+                    label_replace(
+                      count by (label_homelab_io_wake_via) (
+                          kube_node_labels{job="kube-state-metrics", label_homelab_io_wake_via!=""}
+                        and on (node)
+                          (kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0)
+                      ),
+                      "hypervisor", "$1", "label_homelab_io_wake_via", "(.+)"
+                    )
+                for: 10m
+                labels:
+                  severity: warning
+                annotations:
+                  summary: Proxmox host {{ $labels.hypervisor }} is unreachable
+                  description: The exporter on {{ $labels.hypervisor }} is unreachable while its labeled guests
+                    do not account for the outage.
+          - name: homelab.power-aware.kubernetes-apps
+            rules:
+              - alert: KubePodNotReady
+                expr: |
+                  sum by (namespace, pod, job, cluster) (max by (namespace, pod, job, cluster) (kube_pod_status_phase{job="kube-state-metrics",namespace=~".*",phase=~"Pending|Unknown"} or (kube_pod_status_phase{job="kube-state-metrics",namespace=~".*",phase="Running"} == 1 and on (namespace, pod, cluster) kube_pod_status_ready{condition="true",job="kube-state-metrics",namespace=~".*"} == 0)) * on (namespace, pod, cluster) group_left () topk by (namespace, pod, cluster) (1, max by (namespace, pod, owner_kind, cluster) (kube_pod_owner{owner_kind!="Job"}))) > 0
+                  unless on (namespace, pod)
+                    (kube_pod_info{job="kube-state-metrics"} * on (node) group_left () (kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0))
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  description: Pod {{ $labels.namespace }}/{{ $labels.pod }} has been in a non-ready state for
+                    longer than 15 minutes on cluster {{ $labels.cluster }}.
+                  runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubepodnotready
+                  summary: Pod has been in a non-ready state for more than 15 minutes.
+              - alert: KubeDaemonSetRolloutStuck
+                expr: |
+                  (
+                      (kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace=~".*"} - kube_daemonset_status_current_number_scheduled{job="kube-state-metrics",namespace=~".*"}
+                        > scalar(count(kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0) or vector(0)))
+                    or
+                      (kube_daemonset_status_number_misscheduled{job="kube-state-metrics",namespace=~".*"}
+                        > scalar(count(kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0) or vector(0)))
+                    or
+                      (kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace=~".*"} - kube_daemonset_status_updated_number_scheduled{job="kube-state-metrics",namespace=~".*"}
+                        > scalar(count(kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0) or vector(0)))
+                    or
+                      (kube_daemonset_status_desired_number_scheduled{job="kube-state-metrics",namespace=~".*"} - kube_daemonset_status_number_available{job="kube-state-metrics",namespace=~".*"}
+                        > scalar(count(kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0) or vector(0)))
+                  )
+                  and (changes(kube_daemonset_status_updated_number_scheduled{job="kube-state-metrics",namespace=~".*"}[5m]) == 0)
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  description: DaemonSet {{ $labels.namespace }}/{{ $labels.daemonset }} has not finished or
+                    progressed for at least 15m on cluster {{ $labels.cluster }}.
+                  runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubedaemonsetrolloutstuck
+                  summary: DaemonSet rollout is stuck.
+              - alert: KubeDaemonSetMisScheduled
+                expr: |
+                  kube_daemonset_status_number_misscheduled{job="kube-state-metrics",namespace=~".*"}
+                    > scalar(count(kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0) or vector(0))
+                for: 15m
+                labels:
+                  severity: warning
+                annotations:
+                  description: '{{ $value }} Pods of DaemonSet {{ $labels.namespace }}/{{ $labels.daemonset
+                    }} are running where they are not supposed to run on cluster {{ $labels.cluster }}.'
+                  runbook_url: https://runbooks.prometheus-operator.dev/runbooks/kubernetes/kubedaemonsetmisscheduled
+                  summary: DaemonSet pods are misscheduled.
+          - name: homelab.power-aware.general
+            rules:
+              - alert: TargetDown
+                expr: |
+                  100 * (
+                    count by (cluster, job, namespace, service) (
+                        label_replace(up{job!="proxmox-hosts"} == 0, "internal_ip", "$1", "instance", "^([0-9.]+):[0-9]+$")
+                      unless on (internal_ip)
+                        (kube_node_info{job="kube-state-metrics"} * on (node) group_left () (kube_node_status_condition{condition="Ready", job="kube-state-metrics", status="true"} == 0))
+                    )
+                    /
+                    count by (cluster, job, namespace, service) (up{job!="proxmox-hosts"})
+                  ) > 10
+                for: 10m
+                labels:
+                  severity: warning
+                annotations:
+                  description: '{{ printf "%.4g" $value }}% of the {{ $labels.job }}/{{ $labels.service }} targets
+                    in {{ $labels.namespace }} namespace are down.'
+                  runbook_url: https://runbooks.prometheus-operator.dev/runbooks/general/targetdown
+                  summary: One or more targets are unreachable.
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-ingress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: alertmanager-ingress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: alertmanager
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-ingress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: grafana
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: node-exporter-ingress
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: prometheus-node-exporter
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring

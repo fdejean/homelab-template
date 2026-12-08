@@ -1,0 +1,49 @@
+---
+all:
+  vars:
+    k3s_api_host: control.example.invalid
+  children:
+    k3s_server:
+      hosts:
+        control-1:
+          ansible_host: control.example.invalid
+          k3s_node_labels:
+            - homelab.io/power=always_on
+    k3s_agents:
+      hosts:
+        worker-1:
+          ansible_host: worker.example.invalid
+          k3s_node_labels:
+            - homelab.io/power=wol
+    proxmox:
+      hosts:
+        hypervisor-1:
+          ansible_host: hypervisor.example.invalid
+    nas:
+      hosts:
+        storage-1:
+          ansible_host: storage.example.invalid
+    netboot:
+      hosts:
+        storage-1: {}
+    docker_hosts:
+      hosts:
+        container-host-1:
+          ansible_host: containers.example.invalid
+    monitor_hosts:
+      children:
+        proxmox: {}
+        nas: {}
+    managed_hosts:
+      children:
+        k3s_server: {}
+        k3s_agents: {}
+        nas: {}
+        docker_hosts: {}
+    observer_hosts:
+      children:
+        monitor_hosts: {}
+    macos_hosts:
+      hosts:
+        mac-host-1:
+          ansible_host: mac-host.example.invalid

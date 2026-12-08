@@ -1,6 +1,6 @@
 # Proxmox cloud-init VM
 
-This optional OpenTofu module clones one Linux VM from a cloud-init template on the same Proxmox node. It sets up DHCP and a public SSH key for the guest login. The target datastore must support VM disks, and the bridge must reach a DHCP server.
+This optional OpenTofu module clones one Linux VM from a cloud-init template on the same Proxmox node. It defaults to DHCP and installs a public SSH key for the guest login. The [fleet configuration](../../proxmox/) shows how to specify a static address, gateway, VM sizing, VLAN and startup policy. The target datastore must support VM disks, and the bridge must reach a DHCP server.
 
 To use it, create a root configuration in the `tofu/` directory of your private deployment repository. For example, save this as `tofu/main.tf`.
 

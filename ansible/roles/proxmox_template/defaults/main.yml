@@ -1,0 +1,7 @@
+---
+proxmox_template_name: "debian-12-cloudinit"
+
+proxmox_template_image_path: "/var/lib/vz/template/iso/debian-12-genericcloud-amd64.qcow2"
+
+proxmox_template_cores: 2
+proxmox_template_memory: 2048

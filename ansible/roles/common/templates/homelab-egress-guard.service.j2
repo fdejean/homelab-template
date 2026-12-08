@@ -1,0 +1,23 @@
+[Unit]
+Description=Homelab host egress guard
+Documentation=file:/etc/homelab-egress-guard.nft
+DefaultDependencies=no
+Wants=network-pre.target
+Before=network-pre.target shutdown.target
+Conflicts=shutdown.target
+After=nftables.service
+PartOf=nftables.service
+ReloadPropagatedFrom=nftables.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+StandardInput=null
+ProtectSystem=full
+ProtectHome=true
+ExecStart=/usr/sbin/nft -f /etc/homelab-egress-guard.nft
+ExecReload=/usr/sbin/nft -f /etc/homelab-egress-guard.nft
+ExecStop=-/usr/sbin/nft delete table inet homelab_egress_guard
+
+[Install]
+WantedBy=sysinit.target

@@ -1,0 +1,102 @@
+---
+- name: Validate netboot site settings
+  ansible.builtin.assert:
+    that:
+      - netboot_image_url is defined and netboot_image_url is match('^https://')
+      - netboot_image_checksum is defined and netboot_image_checksum is match('^sha256:[0-9a-f]{64}$')
+      - netboot_ssh_pubkey is defined and netboot_ssh_pubkey | length > 0
+      - netboot_user is match('^[a-z_][a-z0-9_-]*$')
+      - netboot_nas_ip is defined and netboot_nfs_allowed is defined
+      - netboot_clients | length > 0
+      - netboot_clients | map(attribute='name') | unique | length == netboot_clients | length
+      - netboot_clients | map(attribute='serial') | unique | length == netboot_clients | length
+- name: Validate client names and board serials
+  ansible.builtin.assert:
+    that:
+      - item.name is match('^[a-z][a-z0-9-]{0,62}$')
+      - item.serial is match('^[0-9a-f]{8}$')
+  loop: "{{ netboot_clients }}"
+
+- name: Install dnsmasq (TFTP) and NFS server
+  ansible.builtin.apt:
+    name: [dnsmasq, nfs-kernel-server, rsync, xz-utils, util-linux]
+    state: present
+    update_cache: true
+
+- name: Create TFTP root
+  ansible.builtin.file:
+    path: "{{ netboot_tftp_root }}"
+    state: directory
+    mode: "0755"
+
+- name: Create per-client TFTP boot dirs (named by board serial)
+  ansible.builtin.file:
+    path: "{{ netboot_tftp_root }}/{{ item.serial }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ netboot_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Create per-client NFS root dirs
+  ansible.builtin.file:
+    path: "{{ netboot_nfs_root_base }}/{{ item.name }}"
+    state: directory
+    mode: "0755"
+  loop: "{{ netboot_clients }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Configure dnsmasq for TFTP only (external DHCP)
+  ansible.builtin.template:
+    src: dnsmasq-netboot.conf.j2
+    dest: /etc/dnsmasq.d/netboot.conf
+    mode: "0644"
+  notify: restart dnsmasq
+
+- name: Create the exports directory
+  ansible.builtin.file:
+    path: /etc/exports.d
+    state: directory
+    mode: "0755"
+
+- name: Export the per-client NFS roots
+  ansible.builtin.template:
+    src: netboot-exports.j2
+    dest: /etc/exports.d/netboot.exports
+    mode: "0644"
+  notify: reexport nfs
+
+- name: Enable services
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+  loop:
+    - dnsmasq
+    - nfs-server
+
+- name: Ensure the image staging dir exists
+  ansible.builtin.file:
+    path: "{{ netboot_staging_dir }}"
+    state: directory
+    mode: "0755"
+
+- name: Download Raspberry Pi OS Lite (arm64)
+  ansible.builtin.get_url:
+    url: "{{ netboot_image_url }}"
+    dest: "{{ netboot_image_xz }}"
+    checksum: "{{ netboot_image_checksum }}"
+    mode: "0644"
+
+- name: Decompress the image
+  ansible.builtin.command: "xz -dkf {{ netboot_image_xz }}"
+  args:
+    creates: "{{ netboot_image_img }}"
+
+- name: Build each client with a real serial (boot files + NFS rootfs + preseed)
+  ansible.builtin.include_tasks: build-client.yml
+  loop: "{{ netboot_clients }}"
+  loop_control:
+    loop_var: client
+    label: "{{ client.name }}"

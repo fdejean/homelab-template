@@ -1,0 +1,5 @@
+# Tailnet policy and routes
+
+This opt-in root defines role tags, traffic between cluster nodes, storage access, administrator SSH with reauthentication and configurable OS accounts (`ssh_users`), subnet route approval and optional exit-node approval. Supply routable CIDRs in `subnet_routes` and have the private gateway advertise those routes. The worker policy tests exercise cluster/storage access and isolation from the gateway.
+
+Set the provider's `TAILSCALE_OAUTH_CLIENT_ID`, `TAILSCALE_OAUTH_CLIENT_SECRET` and `TAILSCALE_TAILNET` privately. The OAuth client needs policy file write permission. For a fresh tailnet, set `manage_policy = true` and review the entire proposed policy before applying it. OpenTofu owns the full policy file. For a tailnet with custom rules, export the current policy, merge these examples privately, then run `tofu import 'tailscale_acl.policy[0]' acl` with the switch enabled. Check the plan before applying. Disabling the switch removes the resource from state and leaves the current tailnet policy in place.

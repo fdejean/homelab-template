@@ -1,0 +1,11 @@
+---
+common_timezone: Etc/UTC
+common_packages: [curl, htop, nfs-common, ethtool]
+common_install_qemu_agent: "{{ is_proxmox_vm | default(false) }}"
+common_unattended_upgrades: true
+common_ssh_disable_password_auth: false
+common_admin_github_user: ""
+common_admin_keys_refresh: 4h
+common_admin_keys_users: ["{{ ansible_user }}"]
+common_egress_guard: "{{ common_egress_guard_hosts | length > 0 }}"
+common_egress_guard_hosts: []

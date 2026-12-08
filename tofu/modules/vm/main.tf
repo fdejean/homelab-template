@@ -12,6 +12,33 @@ terraform {
 resource "proxmox_virtual_environment_vm" "guest" {
   name      = var.name
   node_name = var.node_name
+  vm_id     = var.vm_id
+  on_boot   = var.on_boot
+  tags      = var.tags
+
+  dynamic "cpu" {
+    for_each = var.cores == null ? [] : [var.cores]
+    content {
+      cores = cpu.value
+      type  = "host"
+    }
+  }
+
+  dynamic "memory" {
+    for_each = var.memory_mib == null ? [] : [var.memory_mib]
+    content {
+      dedicated = memory.value
+    }
+  }
+
+  dynamic "disk" {
+    for_each = var.root_disk_gib == null ? [] : [var.root_disk_gib]
+    content {
+      datastore_id = var.datastore_id
+      interface    = "scsi0"
+      size         = disk.value
+    }
+  }
 
   clone {
     vm_id        = var.template_id
@@ -20,7 +47,8 @@ resource "proxmox_virtual_environment_vm" "guest" {
   }
 
   network_device {
-    bridge = var.bridge
+    bridge  = var.bridge
+    vlan_id = var.vlan_id
   }
 
   initialization {
@@ -28,7 +56,15 @@ resource "proxmox_virtual_environment_vm" "guest" {
 
     ip_config {
       ipv4 {
-        address = "dhcp"
+        address = var.ipv4_address
+        gateway = var.ipv4_gateway
+      }
+    }
+
+    dynamic "dns" {
+      for_each = length(var.dns_servers) == 0 ? [] : [var.dns_servers]
+      content {
+        servers = dns.value
       }
     }
 

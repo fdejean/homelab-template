@@ -1,0 +1,6 @@
+---
+- name: Configure common
+  hosts: managed_hosts
+  become: true
+  roles:
+    - common

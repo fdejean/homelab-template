@@ -1,0 +1,130 @@
+---
+- name: Validate NFS export scope
+  ansible.builtin.assert:
+    that:
+      - nas_exports | length == 0 or (nas_nfs_allowed is defined and nas_nfs_allowed | length > 0)
+      - nas_exports | map(attribute='name') | difference(nas_datasets | map(attribute='name')) | length == 0
+
+- name: Enable Debian contrib (zfs-dkms lives there)
+  ansible.builtin.apt_repository:
+    repo: "deb http://deb.debian.org/debian {{ ansible_distribution_release }} contrib"
+    state: present
+    update_cache: true
+
+- name: Install ZFS, NFS server, and sanoid
+  ansible.builtin.apt:
+    name:
+      - zfsutils-linux
+      - zfs-dkms
+      - nfs-kernel-server
+      - sanoid
+    state: present
+    update_cache: true
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+
+- name: Cap the ZFS ARC via modprobe.d
+  ansible.builtin.template:
+    src: zfs-arc.conf.j2
+    dest: /etc/modprobe.d/zfs.conf
+    mode: "0644"
+  notify: update initramfs
+
+- name: Apply ARC cap at runtime (best-effort; persists via modprobe.d on reboot)
+  ansible.builtin.shell: "echo {{ nas_zfs_arc_max_bytes }} > /sys/module/zfs/parameters/zfs_arc_max"
+  changed_when: false
+  failed_when: false
+
+- name: Check whether the pool already exists
+  ansible.builtin.command: "zpool list -H -o name {{ nas_pool_name }}"
+  register: _zpool
+  failed_when: false
+  changed_when: false
+
+- name: Create the ZFS pool (guarded — destructive, runs only when absent)
+  when: _zpool.rc != 0
+  block:
+    - name: Refuse to run until real disks are configured
+      ansible.builtin.assert:
+        that:
+          - nas_create_pool | bool
+          - nas_pool_disks | length >= (2 if nas_raid_level == 'mirror' else 3)
+          - nas_pool_disks | unique | length == nas_pool_disks | length
+          - nas_raid_level in ['mirror', 'raidz1']
+          - nas_pool_disks | reject('match', '^/dev/disk/by-id/') | list | length == 0
+          - nas_pool_disks | select('match', '.*REPLACE.*') | list | length == 0
+        fail_msg: >-
+          To create a pool, set nas_create_pool and name the blank by-id devices.
+        quiet: true
+
+    - name: Verify each disk device exists
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        follow: true
+      loop: "{{ nas_pool_disks }}"
+      register: _disks
+
+    - name: Fail if any configured disk is missing
+      ansible.builtin.assert:
+        that: item.stat.exists and item.stat.isblk
+        fail_msg: "Disk not found: {{ item.item }}"
+        quiet: true
+      loop: "{{ _disks.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Create the pool ({{ nas_raid_level }} across {{ nas_pool_disks | length }} disks)
+      ansible.builtin.command:
+        cmd: >-
+          zpool create
+          -o ashift=12
+          -O compression=lz4 -O atime=off -O xattr=sa -O acltype=posixacl
+          -O mountpoint=/{{ nas_pool_name }}
+          {{ nas_pool_name }} {{ nas_raid_level }} {{ nas_pool_disks | join(' ') }}
+      changed_when: true
+
+- name: Create datasets
+  community.general.zfs:
+    name: "{{ nas_pool_name }}/{{ item.name }}"
+    state: present
+    extra_zfs_properties: "{{ item.properties | default({}) }}"
+  loop: "{{ nas_datasets }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Ensure the NFS exports.d directory exists
+  ansible.builtin.file:
+    path: /etc/exports.d
+    state: directory
+    mode: "0755"
+
+- name: Write NFS exports
+  ansible.builtin.template:
+    src: homelab.exports.j2
+    dest: /etc/exports.d/homelab.exports
+    mode: "0644"
+  notify: reexport nfs
+
+- name: Enable and start the NFS server
+  ansible.builtin.systemd:
+    name: nfs-server
+    enabled: true
+    state: started
+
+- name: Ensure the sanoid config directory exists
+  ansible.builtin.file:
+    path: /etc/sanoid
+    state: directory
+    mode: "0755"
+
+- name: Configure sanoid
+  ansible.builtin.template:
+    src: sanoid.conf.j2
+    dest: /etc/sanoid/sanoid.conf
+    mode: "0644"
+
+- name: Enable the sanoid timer
+  ansible.builtin.systemd:
+    name: sanoid.timer
+    enabled: true
+    state: started

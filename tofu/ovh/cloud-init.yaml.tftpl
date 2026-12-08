@@ -1,0 +1,12 @@
+#cloud-config
+${settings}
+runcmd:
+  - |
+    set -eu
+    curl -fsSL --retry 3 https://tailscale.com/install.sh -o /run/install-tailscale.sh
+    sh /run/install-tailscale.sh
+    tailscale up --auth-key=file:/root/.overlay-auth --advertise-tags=tag:cloud --ssh
+    rm -f /root/.overlay-auth
+    curl -fsSL --retry 3 https://get.k3s.io -o /run/install-k3s.sh
+    export INSTALL_K3S_VERSION="$(cat /etc/rancher/k3s/install-version)"
+    INSTALL_K3S_EXEC="agent --node-ip=$(tailscale ip -4)" sh /run/install-k3s.sh

@@ -1,0 +1,10 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-web
+  namespace: homelab-demo
+spec:
+  template:
+    spec:
+      serviceAccountName: namespace-reader
+      automountServiceAccountToken: true

@@ -1,0 +1,28 @@
+---
+- name: restart sshd
+  ansible.builtin.systemd:
+    name: ssh
+    state: restarted
+  when: ansible_service_mgr == 'systemd'
+
+- name: restart admin key timer
+  ansible.builtin.systemd:
+    name: refresh-admin-keys.timer
+    enabled: true
+    state: restarted
+    daemon_reload: true
+
+- name: enable wol unit
+  ansible.builtin.systemd:
+    name: wol-enable.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: reload egress guard
+  ansible.builtin.systemd:
+    name: homelab-egress-guard.service
+    enabled: true
+    state: restarted
+    daemon_reload: true
+  when: ansible_service_mgr == 'systemd'

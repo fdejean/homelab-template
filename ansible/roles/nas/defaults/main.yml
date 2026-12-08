@@ -1,0 +1,12 @@
+---
+nas_pool_name: tank
+nas_raid_level: raidz1
+nas_pool_disks: []
+nas_create_pool: false
+nas_datasets:
+  - name: appdata
+  - name: backups
+  - name: etcd
+nas_exports: []
+nas_sanoid_datasets: [appdata, etcd]
+nas_zfs_arc_max_bytes: 2147483648

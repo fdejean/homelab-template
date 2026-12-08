@@ -1,0 +1,67 @@
+---
+- name: Install NFS mount helpers for cluster volumes
+  ansible.builtin.apt:
+    name: nfs-common
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+  when: ansible_os_family == 'Debian' and k3s_install_nfs_client | bool
+
+- name: Require a selected device for first-time initialization
+  ansible.builtin.assert:
+    that: k3s_data_device is defined
+  when: k3s_format_blank_device | bool
+
+- name: Mount a prepared local K3s data filesystem
+  when: k3s_data_device is defined
+  block:
+    - name: Check the destination directory
+      ansible.builtin.stat:
+        path: /var/lib/rancher/k3s
+      register: k3s_data_dir
+
+    - name: Check whether the data directory is already mounted
+      ansible.builtin.command: findmnt --mountpoint /var/lib/rancher/k3s --noheadings --output TARGET
+      register: k3s_data_mount
+      failed_when: k3s_data_mount.rc not in [0, 1]
+      changed_when: false
+
+    - name: Verify an active mount already uses the requested filesystem
+      ansible.builtin.command:
+        argv: [findmnt, --mountpoint, /var/lib/rancher/k3s, --source, "{{ k3s_data_device }}"]
+      when: k3s_data_mount.rc == 0
+      changed_when: false
+
+    - name: Inspect an existing unmounted data directory
+      ansible.builtin.find:
+        paths: /var/lib/rancher/k3s
+        file_type: any
+        hidden: true
+      when: k3s_data_dir.stat.exists and k3s_data_mount.rc == 1
+      register: k3s_data_contents
+
+    - name: Protect existing cluster data from a new mount
+      ansible.builtin.assert:
+        that: k3s_data_contents.matched | default(0) == 0
+        fail_msg: Move existing K3s data to the target filesystem before enabling this mount.
+
+    - name: Optionally initialize a verified blank dedicated disk
+      ansible.builtin.include_tasks: blank-disk.yml
+      when: k3s_format_blank_device | bool
+
+    - name: Persist the prepared filesystem at the K3s data path
+      ansible.posix.mount:
+        path: /var/lib/rancher/k3s
+        src: "{{ k3s_data_device }}"
+        fstype: "{{ k3s_data_fstype | default('ext4') }}"
+        opts: defaults,noatime
+        state: mounted
+
+- name: Mount external etcd snapshot storage on the server
+  ansible.posix.mount:
+    path: "{{ k3s_etcd_snapshot_dir }}"
+    src: "{{ k3s_etcd_snapshot_nfs }}"
+    fstype: nfs
+    opts: rw,hard,_netdev
+    state: mounted
+  when: k3s_role == 'server' and k3s_etcd_snapshot_nfs is defined

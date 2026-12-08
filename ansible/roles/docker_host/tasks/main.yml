@@ -1,0 +1,76 @@
+---
+- name: Check for a supported Docker package platform
+  ansible.builtin.assert:
+    that:
+      - ansible_distribution == 'Debian'
+      - ansible_architecture in ['aarch64', 'x86_64']
+
+- name: Install apt prerequisites for the Docker repo
+  ansible.builtin.apt:
+    name:
+      - ca-certificates
+      - curl
+      - gnupg
+    state: present
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Create the apt keyring directory
+  ansible.builtin.file:
+    path: /etc/apt/keyrings
+    state: directory
+    mode: "0755"
+
+- name: Install the Docker apt signing key
+  ansible.builtin.get_url:
+    url: "{{ docker_host_apt_repo_url }}/gpg"
+    dest: /etc/apt/keyrings/docker.asc
+    mode: "0644"
+
+- name: Add the Docker apt repository
+  ansible.builtin.apt_repository:
+    repo: >-
+      deb [arch={{ 'amd64' if ansible_facts.architecture == 'x86_64' else 'arm64' }}
+      signed-by=/etc/apt/keyrings/docker.asc]
+      {{ docker_host_apt_repo_url }} {{ ansible_facts.distribution_release }} stable
+    filename: docker
+    state: present
+
+- name: Install Docker Engine
+  ansible.builtin.apt:
+    name: "{{ docker_host_packages }}"
+    state: present
+    update_cache: true
+
+- name: Configure the Docker daemon
+  ansible.builtin.copy:
+    content: "{{ docker_host_daemon_config | to_nice_json }}\n"
+    dest: /etc/docker/daemon.json
+    owner: root
+    group: root
+    mode: "0644"
+  notify: restart docker
+
+- name: Check the effective Docker service command
+  ansible.builtin.command: systemctl show docker.service --property=ExecStart --value
+  register: docker_host_exec
+  changed_when: false
+
+- name: Require a local Docker socket
+  ansible.builtin.assert:
+    that:
+      - "'tcp://' not in docker_host_exec.stdout"
+      - docker_host_daemon_config.get('hosts', []) | reject('match', '^(unix|fd)://') | list | length == 0
+
+- name: Enable and start Docker
+  ansible.builtin.systemd:
+    name: docker
+    enabled: true
+    state: started
+
+- name: Grant explicitly configured accounts Docker socket access
+  ansible.builtin.user:
+    name: "{{ item }}"
+    groups: docker
+    append: true
+  loop: "{{ docker_host_users | default([]) }}"

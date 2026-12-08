@@ -1,0 +1,11 @@
+---
+# Review each inventory group and its storage inputs before running the full site.
+- import_playbook: common.yml
+- import_playbook: proxmox_template.yml
+- import_playbook: nas.yml
+- import_playbook: netboot.yml
+- import_playbook: k3s.yml
+- import_playbook: docker_host.yml
+- import_playbook: node_exporter.yml
+- import_playbook: operations_access.yml
+- import_playbook: macos_service.yml

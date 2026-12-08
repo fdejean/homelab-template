@@ -1,0 +1,102 @@
+---
+- name: Check cgroup v2 swap accounting
+  ansible.builtin.stat:
+    path: /sys/fs/cgroup/system.slice/memory.swap.max
+  register: k3s_cgroup_v2
+
+- name: Check the local filesystem hosting the swapfile
+  ansible.builtin.command: findmnt --noheadings --output FSTYPE --target /var/lib/rancher/k3s
+  register: k3s_swap_filesystem
+  changed_when: false
+  check_mode: false
+
+- name: Validate the worker swap configuration
+  ansible.builtin.assert:
+    that:
+      - k3s_role == 'agent' and k3s_cgroup_v2.stat.exists
+      - k3s_swap_size_mb | string is match('^[1-9][0-9]*$') and k3s_swap_size_mb | int >= 16
+      - k3s_swap_filesystem.stdout | trim == 'ext4'
+      - k3s_swappiness | int >= 0 and k3s_swappiness | int <= 100
+    fail_msg: Managed swap requires a cgroup v2 worker, local ext4 storage, and a size of at least 16 MiB.
+
+- name: Inspect the managed swapfile
+  ansible.builtin.stat:
+    path: "{{ k3s_swap_path }}"
+    get_checksum: false
+  register: k3s_swap_stat
+
+- name: Check an existing swapfile's type and size
+  when: k3s_swap_stat.stat.exists
+  block:
+    - name: Require a root-owned regular file of the requested size
+      ansible.builtin.assert:
+        that:
+          - k3s_swap_stat.stat.isreg and k3s_swap_stat.stat.uid == 0
+          - k3s_swap_stat.stat.size == (k3s_swap_size_mb | int * 1048576)
+
+    - name: Read the existing swap signature
+      ansible.builtin.command: "blkid -p -s TYPE -o value {{ k3s_swap_path }}"
+      register: k3s_swap_signature
+      changed_when: false
+      check_mode: false
+
+    - name: Require a swap signature before using the file
+      ansible.builtin.assert:
+        that: k3s_swap_signature.stdout | trim == 'swap'
+
+- name: Create and initialize a new private swapfile
+  ansible.builtin.shell: |
+    set -eu
+    umask 077
+    tmp=$(mktemp {{ k3s_swap_path }}.XXXXXX)
+    trap 'rm -f "$tmp"' EXIT
+    dd if=/dev/zero of="$tmp" bs=1M count={{ k3s_swap_size_mb | int }} status=none
+    mkswap "$tmp"
+    ln "$tmp" {{ k3s_swap_path }}
+  args:
+    creates: "{{ k3s_swap_path }}"
+
+- name: Protect the swapfile
+  ansible.builtin.file:
+    path: "{{ k3s_swap_path }}"
+    owner: root
+    group: root
+    mode: "0600"
+
+- name: Configure kubelet to permit limited pod swap
+  ansible.builtin.copy:
+    dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/30-swap.conf
+    mode: "0644"
+    content: |
+      apiVersion: kubelet.config.k8s.io/v1beta1
+      kind: KubeletConfiguration
+      failSwapOn: false
+      memorySwap:
+        swapBehavior: LimitedSwap
+  register: k3s_swap_config
+
+- name: Set worker memory pressure preference
+  ansible.posix.sysctl:
+    name: vm.swappiness
+    value: "{{ k3s_swappiness | string }}"
+    sysctl_file: /etc/sysctl.d/99-k3s-swap.conf
+    state: present
+
+- name: Check active swap files
+  ansible.builtin.command: swapon --show=NAME --noheadings --raw
+  register: k3s_active_swap
+  changed_when: false
+  check_mode: false
+
+- name: Activate the prepared swapfile
+  ansible.builtin.command: "swapon {{ k3s_swap_path }}"
+  when: k3s_swap_path not in k3s_active_swap.stdout_lines
+  changed_when: true
+
+- name: Persist worker swap across reboots
+  ansible.posix.mount:
+    path: none
+    src: "{{ k3s_swap_path }}"
+    fstype: swap
+    opts: sw,nofail
+    state: present

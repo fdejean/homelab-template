@@ -1,0 +1,4 @@
+apiVersion: kubelet.config.k8s.io/v1beta1
+kind: KubeletConfiguration
+shutdownGracePeriod: {{ k3s_shutdown_grace_period | to_json }}
+shutdownGracePeriodCriticalPods: {{ k3s_shutdown_grace_period_critical | to_json }}

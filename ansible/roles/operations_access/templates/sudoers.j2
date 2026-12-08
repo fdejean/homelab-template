@@ -1,0 +1,7 @@
+# Fixed privileged reports for the dedicated observer.
+{% if 'kernel' in operations_commands %}
+{{ operations_user }} ALL=(root) NOPASSWD: /usr/bin/dmesg -l err\,warn
+{% endif %}
+{% if 'zpool' in operations_commands %}
+{{ operations_user }} ALL=(root) NOPASSWD: /usr/sbin/zpool status
+{% endif %}

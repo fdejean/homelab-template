@@ -1,0 +1,6 @@
+---
+- name: Configure nas
+  hosts: nas
+  become: true
+  roles:
+    - nas

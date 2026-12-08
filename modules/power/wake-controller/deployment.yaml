@@ -1,0 +1,65 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: wake-controller
+  namespace: power-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: wake-controller
+  template:
+    metadata:
+      labels:
+        app: wake-controller
+    spec:
+      serviceAccountName: wake-controller
+      nodeSelector:
+        homelab.io/power: always_on
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      containers:
+      - name: wake-controller
+        image: python:3.12-slim
+        command:
+        - sh
+        - -c
+        args:
+        - pip install --disable-pip-version-check --no-cache-dir --target=/tmp/client
+          kubernetes==31.0.0 && PYTHONPATH=/tmp/client exec python -B /app/wake_controller.py
+        envFrom:
+        - configMapRef:
+            name: wake-controller-config
+        - secretRef:
+            name: wake-controller-credentials
+            optional: true
+        volumeMounts:
+        - name: src
+          mountPath: /app
+        - name: tmp
+          mountPath: /tmp
+        resources:
+          requests:
+            cpu: 25m
+            memory: 64Mi
+          limits:
+            memory: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 65534
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop:
+            - ALL
+      volumes:
+      - name: src
+        configMap:
+          name: wake-controller-src
+      - name: tmp
+        emptyDir: {}
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault

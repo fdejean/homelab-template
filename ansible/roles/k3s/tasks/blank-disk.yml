@@ -1,0 +1,45 @@
+---
+- name: Require a stable whole-disk identifier and ext4
+  ansible.builtin.assert:
+    that:
+      - k3s_data_device is match('^/dev/disk/by-id/[A-Za-z0-9_.:+-]+$')
+      - k3s_data_fstype | default('ext4') == 'ext4'
+
+- name: Inspect disk topology and filesystem metadata
+  ansible.builtin.command:
+    argv: [lsblk, --json, --bytes, --output, "NAME,TYPE,RO,SIZE,FSTYPE,LABEL,MOUNTPOINTS", "{{ k3s_data_device }}"]
+  register: k3s_lsblk
+  changed_when: false
+  check_mode: false
+
+- name: Validate the selected disk
+  vars:
+    disks: "{{ (k3s_lsblk.stdout | from_json).blockdevices }}"
+    disk: "{{ disks | first }}"
+  ansible.builtin.assert:
+    that:
+      - disks | length == 1 and disk.type == 'disk' and disk.size | int > 0
+      - not (disk.ro | bool) and disk.children | default([]) | length == 0
+      - disk.mountpoints | select | list | difference(['/var/lib/rancher/k3s']) | length == 0
+      - >-
+        (disk.fstype == 'ext4' and disk.label == 'k3s-data')
+        or (not disk.fstype and disk.mountpoints | select | list | length == 0)
+    fail_msg: Choose a dedicated blank whole disk, or the existing k3s-data filesystem.
+
+- name: Initialize a dedicated blank disk for K3s
+  vars:
+    disk: "{{ (k3s_lsblk.stdout | from_json).blockdevices | first }}"
+  when: not disk.fstype
+  block:
+    - name: Read the entire disk to verify it contains only zero bytes
+      ansible.builtin.command:
+        argv: [cmp, --silent, "--bytes={{ disk.size }}", /dev/zero, "{{ k3s_data_device }}"]
+      changed_when: false
+      check_mode: false
+
+    - name: Create the K3s filesystem without forcing replacement
+      community.general.filesystem:
+        dev: "{{ k3s_data_device }}"
+        fstype: ext4
+        opts: "-L k3s-data"
+        force: false

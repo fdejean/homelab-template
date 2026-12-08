@@ -23,3 +23,11 @@ id_ed25519
 *.tfvars.json
 crash.log
 crash.*.log
+
+# Local deployment inventory and tool products
+ansible/inventory/private*
+ansible/inventory/hosts.yml
+.ansible/
+*.retry
+__pycache__/
+*.pyc

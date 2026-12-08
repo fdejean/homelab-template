@@ -1,0 +1,8 @@
+# Versions for reproducing the local bootstrap and validation commands.
+[tools]
+opentofu = "1.9.4"
+"pipx:ansible-core" = "2.18.18"
+kubectl = "1.36.0"
+flux2 = "2.10.1"
+age = "1.4.0"
+sops = "3.9.4"

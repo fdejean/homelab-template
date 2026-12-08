@@ -1,0 +1,20 @@
+---
+docker_host_apt_repo_url: "https://download.docker.com/linux/debian"
+
+docker_host_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+
+docker_host_daemon_config:
+  log-driver: json-file
+  log-opts:
+    max-size: "10m"
+    max-file: "3"
+  default-ulimits:
+    nofile:
+      Name: nofile
+      Hard: 4096
+      Soft: 4096

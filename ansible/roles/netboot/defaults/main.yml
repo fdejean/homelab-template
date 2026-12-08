@@ -1,0 +1,14 @@
+---
+netboot_tftp_root: /srv/tftp
+netboot_nfs_root_base: /srv/netboot
+netboot_clients: []
+netboot_staging_dir: "{{ netboot_nfs_root_base }}/_staging"
+netboot_image_xz: "{{ netboot_staging_dir }}/raspios-{{ netboot_image_checksum.split(':')[-1] }}.img.xz"
+netboot_image_img: "{{ netboot_staging_dir }}/raspios-{{ netboot_image_checksum.split(':')[-1] }}.img"
+netboot_user: ansible
+netboot_nfsroot_options: "vers=4.2,proto=tcp,rsize=1048576,wsize=1048576"
+netboot_cmdline_extra: "cgroup_memory=1 cgroup_enable=memory"
+netboot_enable_pcie: true
+# Optional Pi 5 device-tree curve (four temp/hyst/speed entries).
+netboot_fan_curve: []
+netboot_fan_max_speed: 255

@@ -1,0 +1,27 @@
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      group: helm.toolkit.fluxcd.io
+      version: v2
+      kind: HelmRelease
+      name: traefik
+      namespace: traefik
+    patch: |-
+      apiVersion: helm.toolkit.fluxcd.io/v2
+      kind: HelmRelease
+      metadata:
+        name: traefik
+        namespace: traefik
+      spec:
+        values:
+          experimental:
+            plugins:
+              sablier:
+                moduleName: github.com/sablierapp/sablier-traefik-plugin
+                version: v1.6.0
+          providers:
+            kubernetesIngress:
+              allowEmptyServices: true
+            kubernetesCRD:
+              allowEmptyServices: true

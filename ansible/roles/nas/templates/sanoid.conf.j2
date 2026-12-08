@@ -1,0 +1,13 @@
+{% for d in nas_sanoid_datasets %}
+[{{ nas_pool_name }}/{{ d }}]
+    use_template = production
+{% endfor %}
+
+[template_production]
+    frequently = 0
+    hourly = 24
+    daily = 14
+    monthly = 6
+    yearly = 0
+    autosnap = yes
+    autoprune = yes

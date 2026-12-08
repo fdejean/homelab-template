@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: example-web
+  namespace: homelab-demo
+spec:
+  strategy:
+    type: Recreate
+  template:
+    spec:
+      containers:
+        - name: app
+          volumeMounts:
+            - name: local-storage
+              mountPath: /data
+      volumes:
+        - name: local-storage
+          persistentVolumeClaim:
+            claimName: local-storage

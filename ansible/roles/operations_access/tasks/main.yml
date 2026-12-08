@@ -1,0 +1,75 @@
+---
+- name: Validate observer settings
+  ansible.builtin.assert:
+    that:
+      - ansible_os_family == 'Debian'
+      - operations_user is match('^[a-z][a-z0-9_-]+$')
+      - operations_user not in ['root', ansible_user | default('root')]
+      - operations_pubkey is defined and operations_pubkey | trim | length > 0
+      - operations_pubkey | trim is match('^(ssh-|ecdsa-|sk-)[^ ]+ [A-Za-z0-9+/=]+( [^\r\n]*)?$')
+      - operations_commands | difference(['uptime', 'disk', 'memory', 'services', 'kernel', 'zpool']) | length == 0
+
+- name: Create a dedicated key-only observer account
+  ansible.builtin.user:
+    name: "{{ operations_user }}"
+    system: true
+    create_home: false
+    home: "/var/lib/{{ operations_user }}"
+    shell: "/usr/local/libexec/{{ operations_user }}-report"
+    password: "!"
+    groups: ""
+
+- name: Create root-managed key and command directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    owner: root
+    group: root
+    state: directory
+    mode: "0755"
+  loop:
+    - "/var/lib/{{ operations_user }}"
+    - "/var/lib/{{ operations_user }}/.ssh"
+    - /usr/local/libexec
+
+- name: Install the fixed report dispatcher
+  ansible.builtin.template:
+    src: report.sh.j2
+    dest: "/usr/local/libexec/{{ operations_user }}-report"
+    owner: root
+    group: root
+    mode: "0755"
+    validate: /bin/sh -n %s
+
+- name: Allow the selected fixed privileged reports
+  ansible.builtin.template:
+    src: sudoers.j2
+    dest: "/etc/sudoers.d/{{ operations_user }}-reports"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: /usr/sbin/visudo -cf %s
+
+- name: Enforce the observer policy for all SSH authentication methods
+  ansible.builtin.blockinfile:
+    path: /etc/ssh/sshd_config
+    marker: "# {mark} ANSIBLE MANAGED {{ operations_user }} reports"
+    block: |
+      Match User {{ operations_user }}
+          AuthenticationMethods publickey
+          ForceCommand /usr/local/libexec/{{ operations_user }}-report
+          DisableForwarding yes
+          PermitTTY no
+          PermitUserRC no
+          AuthorizedKeysFile /var/lib/{{ operations_user }}/.ssh/authorized_keys
+      Match all
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Reload SSH observer policy
+
+- name: Install a restricted SSH public key
+  ansible.builtin.copy:
+    content: |
+      restrict,command="/usr/local/libexec/{{ operations_user }}-report" {{ operations_pubkey | trim }}
+    dest: "/var/lib/{{ operations_user }}/.ssh/authorized_keys"
+    owner: root
+    group: root
+    mode: "0644"

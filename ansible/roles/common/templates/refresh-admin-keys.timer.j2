@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Refresh admin SSH keys from GitHub every {{ common_admin_keys_refresh }}
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ common_admin_keys_refresh }}
+# Stagger the fleet so a dozen hosts don't hit GitHub in lockstep.
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

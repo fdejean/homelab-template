@@ -1,0 +1,6 @@
+---
+- name: Run a private service under launchd
+  hosts: macos_hosts
+  become: true
+  roles:
+    - macos_service
