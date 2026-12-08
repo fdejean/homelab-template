@@ -25,4 +25,4 @@ flowchart LR
 - **Remote access.** Use Tailscale identities and policy for private access. Publish a hostname through a Cloudflare tunnel only when intentionally configured with its identity and origin policy. Keep the actual DNS records, policy principals and origin routes in the deployment.
 - **Recovery inputs.** Preserve the private repositories, age key backup, K3s token and snapshots, private OpenTofu state, NAS backups and router configuration. Restore routing and storage, then the server and Flux credentials, then reconcile infrastructure and private workloads. Test restores on separate capacity.
 
-[Back to the setup guide](../README.md)
+[Deployment guide](setup.md)
