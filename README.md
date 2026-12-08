@@ -36,18 +36,9 @@ flowchart LR
 | Mac mini M4 Pro · 24 GB unified memory | Native macOS services managed by Ansible and launchd |
 | TP-Link TL-SG108PE | Eight-port gigabit switch with four PoE+ ports |
 
-## Grafana
+## With monitoring too!
 
-These recordings use the [template dashboard](kubernetes/infrastructure/configs/dashboard/homelab-overview.json) with simulated metrics. Power rises as the fourth worker wakes to take load, then drops back to idle when it sleeps.
-
-![Grafana power and energy panels showing the simulated worker wake and sleep cycle](docs/images/grafana-power.gif)
-
-<details>
-<summary>See node readiness and CPU usage during the same cycle</summary>
-
-![Grafana cluster panels showing the ready node count rise from three to four and return to three](docs/images/grafana-cluster.gif)
-
-</details>
+![Grafana dashboard showing simulated homelab power and energy usage](docs/images/grafana-power.png)
 
 ## Use the template
 
