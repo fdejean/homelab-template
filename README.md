@@ -38,6 +38,8 @@ flowchart LR
 
 ## With monitoring too!
 
+![Grafana dashboard showing simulated CPU usage per node as a fourth worker wakes and sleeps](docs/images/grafana-cpu.png)
+
 ![Grafana dashboard showing simulated homelab power and energy usage](docs/images/grafana-power.png)
 
 ## Use the template
