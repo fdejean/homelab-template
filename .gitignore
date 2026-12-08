@@ -1,0 +1,25 @@
+# Local credentials and client configuration
+.env
+.env.*
+*.env
+!.env.example
+.kube/
+kubeconfig
+kubeconfig.*
+age/
+keys.txt
+*.agekey
+*.pem
+*.key
+id_rsa
+id_ed25519
+
+# Local OpenTofu data and machine-specific inputs
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+crash.log
+crash.*.log

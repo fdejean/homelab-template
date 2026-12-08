@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: homelab-demo
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: welcome
+  namespace: homelab-demo
+data:
+  message: "Hello from Flux"
