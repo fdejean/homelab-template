@@ -10,7 +10,7 @@ This is the infrastructure-as-code template for our homelab. Our four-node K3s c
 
 We use OpenTofu to create the Proxmox VMs and Ansible to configure the hosts. Once K3s is up, Flux deploys workloads from Git, where SOPS and age keep secrets encrypted. We reach the lab through Tailscale, route HTTPS traffic with Traefik, and use Grafana to see the power draw Prometheus records as workers wake and sleep.
 
-Both **Raspberry Pi 5 workers boot over the network**. Each fetches its boot files from the NAS over TFTP, then mounts its own root filesystem over NFS. The third worker is a VM on the i7, which wakes over LAN when the cluster needs more capacity.
+Both **Raspberry Pi 5 workers boot over the network**. Each fetches its boot files from the NAS over TFTP, then mounts its own root filesystem over NFS. The [Ansible NAS role](ansible/roles/nas/) manages the ZFS datasets, NFS shares and scheduled Sanoid snapshots. The third worker is a VM on the i7, which wakes over LAN when the cluster needs more capacity.
 
 ```mermaid
 flowchart LR
@@ -35,6 +35,19 @@ flowchart LR
 | Raspberry Pi 5 · 8 GB RAM, 3 × 2 TB SSDs | Always-on ZFS RAIDZ1 NAS providing NFS storage and snapshots |
 | Mac mini M4 Pro · 24 GB unified memory | Native macOS services managed by Ansible and launchd |
 | TP-Link TL-SG108PE | Eight-port gigabit switch with four PoE+ ports |
+
+## Grafana
+
+These recordings use the [template dashboard](kubernetes/infrastructure/configs/dashboard/homelab-overview.json) with simulated metrics. Power rises as the fourth worker wakes to take load, then drops back to idle when it sleeps.
+
+![Grafana power and energy panels showing the simulated worker wake and sleep cycle](docs/images/grafana-power.gif)
+
+<details>
+<summary>See node readiness and CPU usage during the same cycle</summary>
+
+![Grafana cluster panels showing the ready node count rise from three to four and return to three](docs/images/grafana-cluster.gif)
+
+</details>
 
 ## Use the template
 
