@@ -8,19 +8,30 @@ This is the infrastructure-as-code template for our homelab. Our four-node K3s c
 
 ## The Stack
 
-- **Provisioning.** OpenTofu creates VMs on Proxmox. Ansible configures the Linux hosts and manages native macOS services with launchd.
-- **Kubernetes and GitOps.** K3s runs the cluster. Flux applies manifests from Git, where SOPS and age keep secrets encrypted.
-- **Networking.** pfSense handles routing and firewall rules, Tailscale provides private remote access, and Traefik routes HTTPS requests to services.
-- **Storage.** The NAS serves ZFS datasets over NFS. K3s also provides node-local storage for workloads that need a local disk.
-- **Monitoring.** Prometheus collects metrics and Grafana shows node health, storage use and power draw.
+We use OpenTofu to create the Proxmox VMs and Ansible to configure the hosts. Once K3s is up, Flux deploys workloads from Git, where SOPS and age keep secrets encrypted. We reach the lab through Tailscale, route HTTPS traffic with Traefik, and use Grafana to see the power draw Prometheus records as workers wake and sleep.
+
+Both **Raspberry Pi 5 workers boot over the network**. Each fetches its boot files from the NAS over TFTP, then mounts its own root filesystem over NFS. The third worker is a VM on the i7, which wakes over LAN when the cluster needs more capacity.
+
+```mermaid
+flowchart LR
+    subgraph Cluster["K3s cluster · managed by Flux"]
+        direction TB
+        Control["Control plane<br/>N100 Proxmox VM"] --- Intel["x86-64 worker<br/>i7 Proxmox VM"]
+        Control --- ARM["ARM64 workers<br/>2 × Raspberry Pi 5"]
+    end
+    Router["pfSense on the N100"] --- LAN["Lab LAN"]
+    LAN --- Cluster
+    LAN --- NAS["Pi 5 NAS<br/>ZFS storage over NFS"]
+    LAN --- Mac["M4 Pro Mac mini<br/>Native macOS services"]
+```
 
 ## Our hardware
 
 | Hardware | Role in the lab |
 | --- | --- |
 | Intel N100 mini PC · 16 GB RAM | Always-on Proxmox host for the pfSense router and K3s control plane |
-| Intel Core i7-6700 desktop · 24 GB RAM | Hosts a K3s worker VM on Proxmox. Wake-on-LAN starts the host when pods need more capacity |
-| 2 × Raspberry Pi 5 · 8 GB RAM each | PoE-powered ARM64 workers that boot over the network from the NAS |
+| Intel Core i7-6700 desktop · 24 GB RAM | On-demand Proxmox host for the x86-64 worker |
+| 2 × Raspberry Pi 5 · 8 GB RAM each | PoE-powered ARM64 workers |
 | Raspberry Pi 5 · 8 GB RAM, 3 × 2 TB SSDs | Always-on ZFS RAIDZ1 NAS providing NFS storage and snapshots |
 | Mac mini M4 Pro · 24 GB unified memory | Native macOS services managed by Ansible and launchd |
 | TP-Link TL-SG108PE | Eight-port gigabit switch with four PoE+ ports |
